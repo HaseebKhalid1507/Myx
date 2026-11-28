@@ -421,6 +421,12 @@ impl Engine {
             .map(|link| link.session.device_id().to_string())
             .unwrap_or_default()
     }
+    /// Liked Songs as Spotify's own context, `spotify:user:<name>:collection`:
+    /// the whole library however much of it is loaded, played as Liked Songs.
+    pub fn liked_uri(&self) -> Option<String> {
+        let name = self.link().ok()?.session.username();
+        (!name.is_empty()).then(|| format!("spotify:user:{name}:collection"))
+    }
     /// The name other devices list this myx under.
     pub fn device_name(&self) -> String {
         device::device_name()

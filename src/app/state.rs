@@ -12,6 +12,8 @@ pub(crate) struct Services {
     /// The Web API player worker (`api::player`): commands for a remote
     /// device, in order.
     pub(crate) player: flume::Sender<PlayerRequest>,
+    /// `Engine::liked_uri`, read once at startup.
+    pub(crate) liked_uri: Option<String>,
     /// The terminal's cell size in pixels *now*. Starts as the picker's
     /// startup measurement and is measured again after resizes, because a
     /// font change mid-session changes it and the picker's copy can't be.

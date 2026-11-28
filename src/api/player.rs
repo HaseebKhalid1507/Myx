@@ -93,7 +93,7 @@ fn start_body(load: &Load) -> serde_json::Value {
             position_ms,
         } => {
             let mut body = serde_json::json!({ "context_uri": uri, "position_ms": position_ms });
-            // Spotify takes an offset only into an album or a playlist.
+            // Spotify takes an offset only into an album, a playlist or Liked Songs.
             if let Some(track) = track.as_ref().filter(|_| takes_offset(uri)) {
                 body["offset"] = serde_json::json!({ "uri": track });
             }
@@ -115,7 +115,9 @@ fn start_body(load: &Load) -> serde_json::Value {
 }
 
 fn takes_offset(context_uri: &str) -> bool {
-    context_uri.starts_with("spotify:album:") || context_uri.contains(":playlist:")
+    context_uri.starts_with("spotify:album:")
+        || context_uri.contains(":playlist:")
+        || context_uri.ends_with(":collection")
 }
 
 /// At most `cap` of `uris`, always with `start` among them when it's in the

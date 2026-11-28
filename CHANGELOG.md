@@ -26,6 +26,11 @@ they are added to, never rewritten.
 
 ### Fixed
 
+- Liked Songs now plays as Spotify's own Liked Songs, all of it, so your
+  phone and Spotify's other apps show "Liked Songs" instead of an unnamed
+  list. myx used to send the loaded tracks one by one, which on a remote
+  device meant only the first 500. Sorted by title or artist in myx, Liked
+  Songs still plays in the order shown.
 - Spotify saw a new device every time myx started or reconnected. librespot
   makes up a device id per session unless it's given one, so each launch was a
   stranger that happened to share the name. myx now makes one id per install,
