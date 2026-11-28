@@ -224,6 +224,9 @@ fn follow_remote(app: &mut App, p: Playback, meta_tx: &flume::Sender<TrackMeta>)
                 cover: None,
             });
         }
+    }
+    // Another device, or another track, can each mean another context.
+    if changed_device || new_track {
         follow_context(app, &p);
     }
     if let Some(n) = app.playback.now.as_mut() {

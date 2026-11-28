@@ -329,7 +329,7 @@ fn a_scrub_on_the_remote_is_one_seek_once_the_keys_stop() {
 fn outside_remote_mode_nothing_goes_to_the_web_api() {
     let mut app = playing_app();
     let rx = watch_player(&mut app);
-    for key in [' ', 'n', 'b', '+', '-', 's', 'R'] {
+    for key in [' ', 'n', 'b', '+', '-', '-', 's', 'R'] {
         press(&mut app, KeyCode::Char(key));
     }
     assert!(rx.try_iter().next().is_none());
@@ -593,8 +593,10 @@ fn with_no_other_device_the_menu_says_where_they_went() {
     app.open_devices();
     assert!(menu_text(&app).contains("looking for your other devices"));
     apply_device_list(&mut app, Ok(Vec::new()));
+    // The menu wraps it; the words are what matter.
     let text = menu_text(&app);
-    assert!(text.contains("open Spotify on your phone"), "{text}");
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("open Spotify on your phone"), "{text}");
     // A failed ask is on the status line and in the menu.
     apply_device_list(&mut app, Err("HTTP 503".into()));
     assert!(menu_text(&app).contains("couldn't list devices: HTTP 503"));
