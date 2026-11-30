@@ -190,6 +190,30 @@ impl App {
         self.play_load(load, shuffle);
     }
 
+    /// Liked Songs to play, from `start` at `position_ms`. In Spotify's order
+    /// it's Spotify's Liked Songs itself, loaded here or not, which every
+    /// device shows as Liked Songs; sorted another way here, it's the tracks
+    /// in that order. `None` with neither to play.
+    pub(crate) fn liked_load(&self, start: Option<String>, position_ms: u32) -> Option<Load> {
+        let tracks = || self.browse.library.liked.iter().filter(|i| i.is_track());
+        let in_spotify_order = tracks()
+            .zip(tracks().skip(1))
+            .all(|(a, b)| a.order <= b.order);
+        if let Some(uri) = self.svc.liked_uri.as_ref().filter(|_| in_spotify_order) {
+            return Some(Load::Context {
+                uri: uri.clone(),
+                track: start,
+                position_ms,
+            });
+        }
+        let uris: Vec<String> = tracks().map(|i| i.uri.clone()).collect();
+        (!uris.is_empty()).then_some(Load::Tracks {
+            uris,
+            start,
+            position_ms,
+        })
+    }
+
     /// Play whatever's selected (in the current section, or in search results).
     /// Act on the selected item. Returns what the caller should do next.
     pub(crate) fn activate(&mut self) -> Activated {
@@ -202,24 +226,11 @@ impl App {
         if item.is_play() {
             // Special synthetic rows: play the Liked list (optionally shuffled).
             if item.uri == "myx:action:liked-play" {
-                let uris: Vec<String> = self
-                    .browse
-                    .library
-                    .liked
-                    .iter()
-                    .filter(|i| i.is_track())
-                    .map(|i| i.uri.clone())
-                    .collect();
-                if !uris.is_empty() {
+                if let Some(load) = self.liked_load(None, 0) {
                     self.transport.source = PlaySource::Liked;
                     self.transport.source_name = "Liked Songs".to_string();
                     self.status = "starting Liked Songs…".to_string();
                     // Honour the current shuffle toggle instead of a dedicated row.
-                    let load = Load::Tracks {
-                        uris,
-                        start: None,
-                        position_ms: 0,
-                    };
                     self.play_load(load, self.transport.shuffle);
                 }
                 return Activated::None;
@@ -276,24 +287,27 @@ impl App {
                 return Activated::None;
             }
             // Section track list.
-            let uris = self
-                .cur_items()
-                .iter()
-                .filter(|i| i.is_track())
-                .map(|i| i.uri.clone())
-                .collect();
             self.status = format!("starting {}…", item.name);
-            if self.browse.section == Section::Liked {
+            let liked = (self.browse.section == Section::Liked)
+                .then(|| self.liked_load(Some(item.uri.clone()), 0))
+                .flatten();
+            let load = if let Some(load) = liked {
                 self.transport.source = PlaySource::Liked;
                 self.transport.source_name = "Liked Songs".to_string();
+                load
             } else {
                 self.transport.source = PlaySource::None;
                 self.transport.source_name = self.browse.section.label().to_string();
-            }
-            let load = Load::Tracks {
-                uris,
-                start: Some(item.uri.clone()),
-                position_ms: 0,
+                Load::Tracks {
+                    uris: self
+                        .cur_items()
+                        .iter()
+                        .filter(|i| i.is_track())
+                        .map(|i| i.uri.clone())
+                        .collect(),
+                    start: Some(item.uri.clone()),
+                    position_ms: 0,
+                }
             };
             self.play_load(load, self.transport.shuffle);
             return Activated::None;

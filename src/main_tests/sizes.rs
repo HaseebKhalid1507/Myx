@@ -20,6 +20,7 @@ pub(crate) fn test_app() -> App {
             picker: Picker::halfblocks(),
             webapi: Arc::new(Mutex::new(WebApi::offline())),
             player: flume::unbounded().0,
+            liked_uri: None,
         },
         media_controls: None,
         #[cfg(all(feature = "mxc", unix))]

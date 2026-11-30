@@ -435,8 +435,10 @@ async fn boot(
     // `run_ui` starts.
     let (player_tx, player_rx) = flume::unbounded::<PlayerRequest>();
     let devices = DevicesState::new(engine.device_id(), engine.device_name());
+    let liked_uri = engine.liked_uri();
     let app = App {
         svc: Services {
+            liked_uri,
             engine,
             cell: picker.font_size(),
             picker,
@@ -995,6 +997,13 @@ fn resume_source(app: &mut App, radio_tx: &flume::Sender<Result<Radio, String>>)
         .map(|n| n.position_ms)
         .unwrap_or(0);
 
+    if matches!(app.transport.source, PlaySource::Liked) {
+        if let Some(load) = app.liked_load(track.clone(), pos) {
+            let shuffle = app.transport.shuffle;
+            app.play_load(load, shuffle);
+            return;
+        }
+    }
     match app.transport.source.clone() {
         PlaySource::Context(ctx) => {
             if let Err(e) = app
@@ -1025,22 +1034,6 @@ fn resume_source(app: &mut App, radio_tx: &flume::Sender<Result<Radio, String>>)
                     start_position_ms: pos,
                 }));
             });
-        }
-        PlaySource::Liked if !app.browse.library.liked.is_empty() => {
-            let uris: Vec<String> = app
-                .browse
-                .library
-                .liked
-                .iter()
-                .map(|i| i.uri.clone())
-                .collect();
-            if let Err(e) = app
-                .svc
-                .engine
-                .play_tracks(uris, track, pos, app.transport.shuffle)
-            {
-                app.status = format!("couldn't play: {e:#}");
-            }
         }
         _ => {
             // No known context — resume the last track followed by the saved

@@ -85,11 +85,14 @@ pub(crate) fn device_label(name: &str) -> &str {
 /// the track on screen, so `resume_source` never plays one context's track out
 /// of another.
 pub(crate) fn remote_source(context_uri: &str) -> PlaySource {
+    let user = context_uri.starts_with("spotify:user:");
+    if user && context_uri.ends_with(":collection") {
+        return PlaySource::Liked;
+    }
     let loadable = ["spotify:playlist:", "spotify:album:", "spotify:artist:"]
         .iter()
         .any(|kind| context_uri.starts_with(kind))
-        || (context_uri.starts_with("spotify:user:")
-            && (context_uri.ends_with(":collection") || context_uri.contains(":playlist:")));
+        || (user && context_uri.contains(":playlist:"));
     if loadable {
         PlaySource::Context(context_uri.to_string())
     } else {
@@ -249,8 +252,8 @@ fn follow_remote(app: &mut App, p: Playback, meta_tx: &flume::Sender<TrackMeta>)
 }
 
 /// Keep the source in step with the remote's context. A track list started
-/// from here (Liked Songs, a section's tracks) has none on Spotify's side and
-/// keeps the one myx gave it.
+/// from here (a section's tracks, Liked Songs sorted here) has none on
+/// Spotify's side and keeps the one myx gave it.
 fn follow_context(app: &mut App, p: &Playback) {
     if p.context_uri.is_empty() {
         return;
@@ -258,9 +261,12 @@ fn follow_context(app: &mut App, p: &Playback) {
     let source = remote_source(&p.context_uri);
     let same = match (&source, &app.transport.source) {
         (PlaySource::Context(a), PlaySource::Context(b)) => a == b,
+        (PlaySource::Liked, PlaySource::Liked) => true,
         _ => false,
     };
-    if !p.context_name.is_empty() {
+    if matches!(source, PlaySource::Liked) {
+        app.transport.source_name = "Liked Songs".to_string();
+    } else if !p.context_name.is_empty() {
         app.transport.source_name = p.context_name.clone();
     } else if !same {
         app.transport.source_name.clear();
@@ -322,7 +328,6 @@ mod tests {
             "spotify:playlist:1",
             "spotify:album:1",
             "spotify:artist:1",
-            "spotify:user:me:collection",
             "spotify:user:me:playlist:1",
         ] {
             assert!(
@@ -330,6 +335,11 @@ mod tests {
                 "{uri}"
             );
         }
+        // Liked Songs is Liked Songs, as if it had been started here.
+        assert!(matches!(
+            remote_source("spotify:user:me:collection"),
+            PlaySource::Liked
+        ));
         // A station, a bare track list, nothing: just the track.
         for uri in ["spotify:station:track:1", "", "spotify:track:1"] {
             assert!(matches!(remote_source(uri), PlaySource::None), "{uri}");

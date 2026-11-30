@@ -376,6 +376,43 @@ fn picking_a_track_plays_it_on_the_remote_device() {
 }
 
 #[test]
+fn liked_songs_plays_as_spotifys_own_liked_songs_unless_sorted_here() {
+    let mut app = remote_app();
+    let rx = watch_player(&mut app);
+    app.svc.liked_uri = Some("spotify:user:me:collection".into());
+    app.browse.section = Section::Liked;
+    app.browse.selected = 3;
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(
+        sent(&rx),
+        vec![PlayerCommand::Start(Load::Context {
+            uri: "spotify:user:me:collection".into(),
+            track: Some("spotify:track:3".into()),
+            position_ms: 0,
+        })]
+    );
+    // Sorted by title here, it's the list as shown.
+    for (i, item) in app.browse.library.liked.iter_mut().enumerate() {
+        item.order = 100 - i as u32;
+    }
+    press(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(&sent(&rx)[..], [PlayerCommand::Start(Load::Tracks { uris, .. })] if uris.len() == 40)
+    );
+}
+
+#[tokio::test]
+async fn liked_songs_on_the_phone_is_liked_songs_here() {
+    let mut app = remote_app();
+    let mut liked = phone("spotify:track:1", true);
+    liked.context_uri = "spotify:user:me:collection".into();
+    liked.context_name.clear();
+    apply(&mut app, push(Holder::Elsewhere(liked), 2));
+    assert!(matches!(app.transport.source, PlaySource::Liked));
+    assert_eq!(app.transport.source_name, "Liked Songs");
+}
+
+#[test]
 fn shuffle_playing_a_playlist_on_the_remote_shuffles_it_first() {
     let mut app = remote_app();
     let rx = watch_player(&mut app);
