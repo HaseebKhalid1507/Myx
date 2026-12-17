@@ -109,23 +109,7 @@ pub(crate) fn spawn_library_fetch(
             got_any |= !recent.is_empty();
             let _ = tx.send((Section::Recent, recent));
 
-            let playlists = fetch_all_pages(
-                &client,
-                &format!("{API}/me/playlists?limit=50"),
-                &token,
-                None,
-                10,
-                |it| {
-                    Some(LibItem::ctx(
-                        it["name"].as_str()?.to_string(),
-                        playlist_subtitle(
-                            it["owner"]["display_name"].as_str().unwrap_or(""),
-                            playlist_total(it),
-                        ),
-                        it["uri"].as_str()?.to_string(),
-                    ))
-                },
-            );
+            let playlists = fetch_playlists(&client, &token);
             got_any |= !playlists.is_empty();
             let _ = tx.send((Section::Playlists, playlists));
 
@@ -184,6 +168,27 @@ pub(crate) fn spawn_library_fetch(
             let _ = done_tx.send(got_any);
         })
         .expect("spawn library worker");
+}
+
+/// Every page of `/me/playlists`.
+pub(crate) fn fetch_playlists(client: &reqwest::blocking::Client, token: &str) -> Vec<LibItem> {
+    fetch_all_pages(
+        client,
+        &format!("{API}/me/playlists?limit=50"),
+        token,
+        None,
+        10,
+        |it| {
+            Some(LibItem::ctx(
+                it["name"].as_str()?.to_string(),
+                playlist_subtitle(
+                    it["owner"]["display_name"].as_str().unwrap_or(""),
+                    playlist_total(it),
+                ),
+                it["uri"].as_str()?.to_string(),
+            ))
+        },
+    )
 }
 
 /// One `/playlists/{id}/items` entry -> `LibItem`.

@@ -626,6 +626,9 @@ async fn run_ui(
     let mut last_layout = (app.view.mode, app.view.zen, app.view.layout);
     let forced_layout = forced_layout(&myx::config::get().layout);
     let mut overlay_open = app.view.actions.is_some();
+    // A popup that shrinks while open uncovers art the terminal has lost.
+    let mut overlay_rows = app.view.actions.as_ref().map_or(0, ActionMenu::rows);
+    let mut art_uncovered = false;
     // A popup overwrites inline-image pixels. Replay the cached cover after the
     // popup-free frame instead of blanking it for one visible frame first.
     let mut restore_art = false;
@@ -655,12 +658,16 @@ async fn run_ui(
                     for (i, it) in items.iter_mut().enumerate() {
                         it.order = i as u32;
                     }
+                    // A lone refresh (after "+ New playlist…") keeps the status.
+                    let first = !app.browse.library.is_loaded(section);
                     app.browse.library.set(section, items);
                     sort_list(app.browse.library.items_mut(section), app.browse.sort);
                     if section == app.browse.section {
                         app.normalize_selection();
                     }
-                    app.status = format!("loaded {}", section.label());
+                    if first {
+                        app.status = format!("loaded {}", section.label());
+                    }
                     if let Some(notice) = app.theme.notice.take() {
                         app.status = notice;
                     }
@@ -758,6 +765,12 @@ async fn run_ui(
                     }
                     dirty = true;
                 }
+                let rows = app.view.actions.as_ref().map_or(0, ActionMenu::rows);
+                if overlay && rows < overlay_rows {
+                    art_uncovered = true;
+                    dirty = true;
+                }
+                overlay_rows = rows;
                 if should_draw(dirty, animating, last_draw.elapsed()) {
                     app.theme.advance();
                     // Present the frame atomically. Without this the terminal
@@ -791,6 +804,27 @@ async fn run_ui(
                     } else {
                         None
                     };
+                    // Popup shrank: resend the art, then redraw so the popup
+                    // lands back on top, all in this synchronized update.
+                    if drawn.is_ok()
+                        && std::mem::take(&mut art_uncovered)
+                        && overlay_open
+                        && app.view.mode == RightView::NowPlaying
+                    {
+                        let cover = app.playback.now.as_ref().and_then(|now| now.cover.as_ref());
+                        if let Some((area, cover)) = out.art.zip(cover) {
+                            match cover.render_direct(terminal.backend_mut(), area, app.svc.cell) {
+                                Ok(()) => {
+                                    if let Err(err) = terminal
+                                        .draw(|f| render(f, &app, &mut out, ArtRepaint::Idle))
+                                    {
+                                        liblog(format!("popup redraw failed: {err}"));
+                                    }
+                                }
+                                Err(err) => liblog(format!("cover reshow failed: {err}")),
+                            }
+                        }
+                    }
                     if !in_tmux {
                         let _ = execute!(io::stdout(), EndSynchronizedUpdate);
                     }

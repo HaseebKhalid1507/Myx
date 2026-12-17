@@ -4,6 +4,7 @@
 mod find;
 mod lyrics;
 mod nav;
+mod new_playlist;
 mod playlist;
 mod repeat;
 mod search;
