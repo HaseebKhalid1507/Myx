@@ -207,7 +207,7 @@ pub(crate) fn build_action_menu(token: Option<&str>, item: &LibItem) -> ActionMe
     ActionMenu {
         title: item.name.clone(),
         items,
-        selected: 0,
+        ..Default::default()
     }
 }
 
@@ -300,6 +300,86 @@ pub(crate) fn run_action(token: &str, kind: ActionKind) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// Create playlist `name` with `track_uri` in it, then refresh Playlists.
+pub(crate) fn spawn_create_playlist(
+    webapi: Arc<Mutex<WebApi>>,
+    name: String,
+    track_uri: String,
+    lib_tx: flume::Sender<(Section, Vec<LibItem>)>,
+    status_tx: flume::Sender<String>,
+) {
+    tokio::task::spawn_blocking(move || {
+        let Some(token) = token_of(&webapi) else {
+            let _ = status_tx.send("not authorized".to_string());
+            return;
+        };
+        let client = http_client();
+        let msg = match create_playlist(&client, &token, &name) {
+            Err(e) => format!("create playlist failed: {e}"),
+            Ok(id) => {
+                let added = api_modify(
+                    &client,
+                    &token,
+                    "POST",
+                    &format!("{API}/playlists/{id}/items?uris={}", urlencode(&track_uri)),
+                );
+                let playlists = fetch_playlists(&client, &token);
+                if !playlists.is_empty() {
+                    let _ = lib_tx.send((Section::Playlists, playlists));
+                }
+                match added {
+                    Ok(()) => format!("added to new playlist \u{201c}{name}\u{201d}"),
+                    Err(e) => {
+                        format!("created \u{201c}{name}\u{201d}, but adding the track failed: {e}")
+                    }
+                }
+            }
+        };
+        let _ = status_tx.send(msg);
+    });
+}
+
+/// Create a private playlist and return its id.
+pub(crate) fn create_playlist(
+    client: &reqwest::blocking::Client,
+    token: &str,
+    name: &str,
+) -> Result<String, String> {
+    let body = serde_json::json!({ "name": name, "public": false });
+    let resp = client
+        .post(format!("{API}/me/playlists"))
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .map_err(|e| {
+            if e.is_timeout() {
+                "timeout".to_string()
+            } else {
+                "network error".to_string()
+            }
+        })?;
+    if !resp.status().is_success() {
+        let code = resp.status().as_u16();
+        liblog(format!("api: POST /me/playlists -> HTTP {code}"));
+        return Err(format!("HTTP {code}"));
+    }
+    let v: serde_json::Value = resp.json().map_err(|_| "bad response".to_string())?;
+    created_playlist_id(&v).ok_or_else(|| "no playlist id in response".to_string())
+}
+
+pub(crate) fn created_playlist_id(v: &serde_json::Value) -> Option<String> {
+    v["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            v["uri"]
+                .as_str()?
+                .strip_prefix("spotify:playlist:")
+                .map(str::to_string)
+        })
 }
 
 /// Add or remove one library item — track, album, artist or playlist.

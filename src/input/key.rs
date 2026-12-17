@@ -32,7 +32,7 @@ pub(crate) fn handle_key(
     }
 
     if app.view.actions.is_some() {
-        handle_action_key(app, code, &chans.detail, &chans.astatus);
+        handle_action_key(app, code, mods, chans);
         return false;
     }
 

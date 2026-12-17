@@ -12,7 +12,7 @@ pub(crate) fn render_actions_overlay(f: &mut Frame, app: &App, theme: Theme, are
     // Never bigger than the screen: a clamp to `height - 2` panicked (min >
     // max) on a terminal under 8 rows.
     let w = (area.width / 2).clamp(28, 52).min(area.width);
-    let h = (menu.items.len() as u16 + 4)
+    let h = (menu.rows() + 4)
         .max(6)
         .min(area.height.saturating_sub(2).max(1))
         .min(area.height);
@@ -29,6 +29,28 @@ pub(crate) fn render_actions_overlay(f: &mut Frame, app: &App, theme: Theme, are
     f.render_widget(Block::default().style(theme.element()), rect);
     let inner = rect.inner(Margin::new(2, 1));
     let max = inner.width as usize;
+    if let Some(prompt) = &menu.naming {
+        let (before, after) = split_at_cursor(prompt.name(), prompt.input.cursor().1);
+        let lines = vec![
+            Line::from(Span::styled("New playlist", theme.heading())),
+            Line::raw(""),
+            Line::from(vec![
+                Span::styled("name: ", theme.heading()),
+                Span::styled(
+                    format!("{before}▏{after}"),
+                    Style::default().fg(theme.text.into()),
+                ),
+            ]),
+            Line::raw(""),
+            Line::from(Span::styled(
+                truncate("Enter create · Esc back", max),
+                theme.muted(),
+            )),
+        ];
+        f.render_widget(Paragraph::new(lines), inner);
+        force_area(f, rect);
+        return;
+    }
     let mut lines = vec![
         Line::from(Span::styled(truncate(&menu.title, max), theme.heading())),
         Line::raw(""),
@@ -39,22 +61,27 @@ pub(crate) fn render_actions_overlay(f: &mut Frame, app: &App, theme: Theme, are
         .take(inner.height.saturating_sub(2) as usize)
         .enumerate()
     {
-        if i == menu.selected {
-            lines.push(Line::from(vec![
+        let room = max.saturating_sub(2);
+        let (marker, style) = if i == menu.selected {
+            (
                 Span::styled("› ", Style::default().fg(theme.primary.into())),
-                Span::styled(
-                    truncate(&it.label, max.saturating_sub(2)),
-                    Style::default()
-                        .fg(theme.text.into())
-                        .add_modifier(Modifier::BOLD),
-                ),
-            ]));
+                Style::default()
+                    .fg(theme.text.into())
+                    .add_modifier(Modifier::BOLD),
+            )
         } else {
-            lines.push(Line::from(Span::styled(
-                format!("  {}", truncate(&it.label, max.saturating_sub(2))),
-                theme.muted(),
-            )));
+            (Span::raw("  "), theme.muted())
+        };
+        let mut spans = vec![marker];
+        // Colour the + so "New playlist…" doesn't read as a playlist name.
+        match (&it.kind, it.label.strip_prefix('+')) {
+            (ActionKind::NewPlaylist { .. }, Some(rest)) => {
+                spans.push(Span::styled("+", theme.heading()));
+                spans.push(Span::styled(truncate(rest, room.saturating_sub(1)), style));
+            }
+            _ => spans.push(Span::styled(truncate(&it.label, room), style)),
         }
+        lines.push(Line::from(spans));
     }
     f.render_widget(Paragraph::new(lines), inner);
     force_area(f, rect);

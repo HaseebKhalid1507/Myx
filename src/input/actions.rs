@@ -7,9 +7,18 @@ use crate::*;
 pub(crate) fn handle_action_key(
     app: &mut App,
     code: KeyCode,
-    detail_tx: &flume::Sender<(String, String, Vec<LibItem>)>,
-    astatus_tx: &flume::Sender<String>,
+    mods: KeyModifiers,
+    chans: &UiChannels,
 ) {
+    if app
+        .view
+        .actions
+        .as_ref()
+        .is_some_and(|m| m.naming.is_some())
+    {
+        handle_name_key(app, code, mods, chans);
+        return;
+    }
     match code {
         KeyCode::Esc | KeyCode::Char('a') => {
             app.view.actions = None;
@@ -42,31 +51,11 @@ pub(crate) fn handle_action_key(
     let Some(kind) = kind else { return };
     match kind {
         ActionKind::AddToPlaylistMenu { track_uri } => {
-            let items: Vec<ActionItem> = app
-                .browse
-                .library
-                .playlists
-                .iter()
-                .filter_map(|p| {
-                    let id = p.uri.rsplit(':').next()?.to_string();
-                    Some(ActionItem {
-                        label: p.name.clone(),
-                        kind: ActionKind::AddToPlaylist {
-                            playlist_id: id,
-                            track_uri: track_uri.clone(),
-                        },
-                    })
-                })
-                .collect();
-            if items.is_empty() {
-                app.status = "no playlists to add to".to_string();
-                app.view.actions = None;
-            } else {
-                app.view.actions = Some(ActionMenu {
-                    title: "Add to playlist".to_string(),
-                    items,
-                    selected: 0,
-                });
+            app.view.actions = Some(playlist_picker(&app.browse.library.playlists, &track_uri));
+        }
+        ActionKind::NewPlaylist { track_uri } => {
+            if let Some(m) = app.view.actions.as_mut() {
+                m.naming = Some(NamePrompt::new(track_uri));
             }
         }
         ActionKind::Play { uri, name } => {
@@ -84,7 +73,7 @@ pub(crate) fn handle_action_key(
                 app.svc.engine.session(),
                 uri,
                 name,
-                detail_tx.clone(),
+                chans.detail.clone(),
             );
             app.view.actions = None;
         }
@@ -97,8 +86,71 @@ pub(crate) fn handle_action_key(
             app.view.actions = None;
         }
         other => {
-            spawn_action(app.svc.webapi.clone(), other, astatus_tx.clone());
+            spawn_action(app.svc.webapi.clone(), other, chans.astatus.clone());
             app.view.actions = None;
+        }
+    }
+}
+
+/// The "Add to playlist" list: "+ New playlist…", then the library's playlists.
+pub(crate) fn playlist_picker(playlists: &[LibItem], track_uri: &str) -> ActionMenu {
+    let new = ActionItem {
+        label: "+ New playlist…".to_string(),
+        kind: ActionKind::NewPlaylist {
+            track_uri: track_uri.to_string(),
+        },
+    };
+    let existing = playlists.iter().filter_map(|p| {
+        let id = p.uri.rsplit(':').next()?.to_string();
+        Some(ActionItem {
+            label: p.name.clone(),
+            kind: ActionKind::AddToPlaylist {
+                playlist_id: id,
+                track_uri: track_uri.to_string(),
+            },
+        })
+    });
+    ActionMenu {
+        title: "Add to playlist".to_string(),
+        items: std::iter::once(new).chain(existing).collect(),
+        ..Default::default()
+    }
+}
+
+/// Keys while naming a new playlist: Enter creates, Esc goes back.
+fn handle_name_key(app: &mut App, code: KeyCode, mods: KeyModifiers, chans: &UiChannels) {
+    let Some(menu) = app.view.actions.as_mut() else {
+        return;
+    };
+    let Some(prompt) = menu.naming.as_mut() else {
+        return;
+    };
+    match code {
+        KeyCode::Esc => menu.naming = None,
+        KeyCode::Enter => {
+            let name = prompt.name().trim().to_string();
+            if name.is_empty() {
+                app.status = "type a name for the playlist".to_string();
+                return;
+            }
+            let track_uri = prompt.track_uri.clone();
+            app.view.actions = None;
+            app.status = format!("creating \u{201c}{name}\u{201d}\u{2026}");
+            spawn_create_playlist(
+                app.svc.webapi.clone(),
+                name,
+                track_uri,
+                chans.lib.clone(),
+                chans.astatus.clone(),
+            );
+        }
+        KeyCode::Char('u') if mods.contains(KeyModifiers::CONTROL) => {
+            prompt.input = Default::default();
+        }
+        _ => {
+            prompt
+                .input
+                .input(crossterm::event::KeyEvent::new(code, mods));
         }
     }
 }
