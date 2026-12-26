@@ -250,15 +250,38 @@ fn encode(
     // sizes (see `encode_cost_by_box`).
     let resize = Resize::Scale(Some(ratatui_image::FilterType::Lanczos3));
     let size = resize.size_for(img, cell, Size::new(area.width, area.height));
-    let image = resize.resize(img, cell, size, None);
     let proto = picker.protocol_type();
     let wrap = tmux_wraps(proto);
+    if proto == ProtocolType::Iterm2 {
+        return Ok(Protocol::ITerm2(iterm2_in_cells(img, size, wrap)?));
+    }
+    let image = resize.resize(img, cell, size, None);
     Ok(match proto {
         ProtocolType::Halfblocks => Protocol::Halfblocks(Halfblocks::new(image, size)?),
         ProtocolType::Sixel => Protocol::Sixel(Sixel::new(image, size, wrap)?),
         ProtocolType::Kitty => Protocol::Kitty(Kitty::new(image, size, kitty_image_id(), wrap)?),
-        ProtocolType::Iterm2 => Protocol::ITerm2(Iterm2::new(image, size, wrap)?),
+        ProtocolType::Iterm2 => unreachable!("handled above"),
     })
+}
+
+/// The iTerm2 picture sized in cells rather than pixels.
+///
+/// ratatui-image sends `width=Npx;height=Npx`, the picture's own pixels, and
+/// iTerm2 draws that many *device* pixels — but on a Retina screen it reports
+/// its cell size in points, half of them. So the cover came out half the size
+/// of its box, in the box's top-left corner. In cells (`width=N;height=N`)
+/// iTerm2 scales the picture to the box itself at any pixel density, and the
+/// full source goes out so a Retina screen gets all of its detail.
+fn iterm2_in_cells(
+    img: &DynamicImage,
+    size: Size,
+    wrap: bool,
+) -> Result<Iterm2, ratatui_image::errors::Errors> {
+    let mut proto = Iterm2::new(img.clone(), size, wrap)?;
+    let in_px = format!("width={}px;height={}px", img.width(), img.height());
+    let in_cells = format!("width={};height={}", size.width, size.height);
+    proto.data = proto.data.replacen(&in_px, &in_cells, 1);
+    Ok(proto)
 }
 
 /// `FontSize` has no `PartialEq`.
@@ -499,6 +522,24 @@ mod tests {
         let size = proto.size();
         assert_eq!(size.width, area.width, "fills the width");
         assert!(size.height + 1 >= area.height, "and the height: {size:?}");
+    }
+
+    #[test]
+    fn iterm2_is_told_the_box_in_cells_not_pixels() {
+        // Pixels go wrong on Retina, where iTerm2 reports its cell in points.
+        let cover = square_cover();
+        let mut picker = Picker::halfblocks();
+        picker.set_protocol_type(ProtocolType::Iterm2);
+        let area = Rect::new(0, 0, 40, 20);
+        let proto = encode(&cover.img, &picker, FontSize::new(8, 17), area).expect("encode");
+        let Protocol::ITerm2(p) = proto else {
+            panic!("iTerm2 protocol");
+        };
+        let s = p.size;
+        // A missed rewrite (ratatui-image changing its escape) fails here.
+        let in_cells = format!("width={};height={};", s.width, s.height);
+        assert!(p.data.contains(&in_cells), "cells in the escape");
+        assert!(!p.data.contains("px;"), "no pixel sizes left");
     }
 
     #[test]
