@@ -243,7 +243,12 @@ fn encode(
     cell: FontSize,
     area: Rect,
 ) -> Result<Protocol, ratatui_image::errors::Errors> {
-    let resize = Resize::Fit(None);
+    // Scale, not Fit: Fit never enlarges, so a box bigger than the 640 px
+    // cover got a 640 px picture in its top-left corner instead of one filling
+    // it. Lanczos3 rather than the default Nearest, which leaves jagged edges
+    // when shrinking a cover too. Costs about what Fit did at today's box
+    // sizes (see `encode_cost_by_box`).
+    let resize = Resize::Scale(Some(ratatui_image::FilterType::Lanczos3));
     let size = resize.size_for(img, cell, Size::new(area.width, area.height));
     let image = resize.resize(img, cell, size, None);
     let proto = picker.protocol_type();
@@ -438,7 +443,9 @@ mod tests {
             .expect("direct cover render");
 
         assert!(!output.is_empty());
-        assert!(String::from_utf8_lossy(&output).contains('▀'));
+        // The cover is scaled to fill its 4x2 box; one flat colour comes out
+        // as cells painted in it (a background, so no `▀` is needed).
+        assert!(String::from_utf8_lossy(&output).contains("24;120;220"));
         assert!(!cover.needs_send(Rect::new(3, 2, 4, 2), cell));
     }
 
@@ -479,6 +486,19 @@ mod tests {
             let proto = encode(&cover.img, &cover.picker, cell, area).expect("encode");
             assert_eq!(proto.size(), want, "{cell:?}");
         }
+    }
+
+    #[test]
+    fn a_box_bigger_than_the_picture_is_still_filled() {
+        // A full-screen cover with Retina cells: 82x39 cells is 1312x1326 px,
+        // twice the 640 px picture. It used to stay 640 px — 40x19 cells in
+        // the box's top-left corner — rather than fill the box.
+        let cover = square_cover();
+        let area = Rect::new(0, 0, 82, 39);
+        let proto = encode(&cover.img, &cover.picker, FontSize::new(16, 34), area).expect("encode");
+        let size = proto.size();
+        assert_eq!(size.width, area.width, "fills the width");
+        assert!(size.height + 1 >= area.height, "and the height: {size:?}");
     }
 
     #[test]
@@ -587,6 +607,43 @@ mod tests {
                 );
             }
             println!("{proto:?}: {:?} per encode", t.elapsed() / runs);
+        }
+    }
+
+    /// What a cover re-encode costs now that it fills its box, per protocol,
+    /// at a small box and a full-screen one (Retina cells). Noise is PNG's
+    /// worst case. Ignored because it measures rather than asserts:
+    ///   cargo test --release --lib -- --ignored --nocapture encode_cost_by_box
+    #[test]
+    #[ignore]
+    fn encode_cost_by_box() {
+        let mut seed = 0x2545_f491_u32;
+        let noise = image::RgbImage::from_fn(640, 640, |_, _| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let [r, g, b, _] = seed.to_le_bytes();
+            image::Rgb([r, g, b])
+        });
+        let img = DynamicImage::ImageRgb8(noise);
+        let cell = FontSize::new(16, 34);
+        for proto in [
+            ProtocolType::Halfblocks,
+            ProtocolType::Kitty,
+            ProtocolType::Iterm2,
+            ProtocolType::Sixel,
+        ] {
+            let mut picker = Picker::halfblocks();
+            picker.set_protocol_type(proto);
+            for rows in [14u16, 39] {
+                let area = Rect::new(0, 0, rows * 34 / 16, rows);
+                let runs = 5;
+                let t = Instant::now();
+                for _ in 0..runs {
+                    let _ = encode(&img, &picker, cell, area).expect("encode");
+                }
+                println!("{proto:?} {rows} rows: {:?} per encode", t.elapsed() / runs);
+            }
         }
     }
 }
